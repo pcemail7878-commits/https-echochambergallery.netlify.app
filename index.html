@@ -73,6 +73,11 @@
       </section>
     </main>
   </div>
+  <footer style="border-top:1px solid #e9e3d9;padding:18px 24px;text-align:center;color:#8d887e;font-size:12px">
+    <a href="privacy.html" style="color:#795641">Privacy policy</a>
+    <span aria-hidden="true"> · </span>
+    <a href="terms.html" style="color:#795641">Terms of service</a>
+  </footer>
   <div class="modal-backdrop" id="modalBackdrop" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div class="modal"><button class="close" id="closeModal" aria-label="Close">×</button><h2 id="modalTitle">Make a section</h2><p id="modalDesc">Give your corner of Echo Chamber a name. You can always add more to it later.</p><form id="modalForm"><div class="field"><label id="nameLabel" for="nameInput">Section name</label><input id="nameInput" required maxlength="32" placeholder="e.g. Rainy day manga"></div><div class="field" id="emailField" hidden><label for="emailInput">Creator's email or username</label><input id="emailInput" type="text" placeholder="@theirname or email address"></div><div class="field" id="imageField" hidden><label for="imageInput">Choose an image</label><input id="imageInput" type="file" accept="image/*"></div><div class="field" id="categoryField"><label for="categoryInput">A little label</label><select id="categoryInput"><option>Other</option><option>Manga</option><option>History</option><option>Nature</option><option>Style</option><option>Places</option></select></div><div class="modal-actions"><button type="button" class="secondary" id="cancelModal">Cancel</button><button class="primary" id="submitModal">Create section</button></div></form></div></div>
   <div class="notice" id="notice" role="status"></div>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
