@@ -127,8 +127,10 @@
     document.getElementById("pictureTitle").textContent = title;
     document.getElementById("pictureByline").textContent = `${card.querySelector(".card-author")?.textContent.trim() || "Echo Chamber creator"} · ${card.querySelector(".tag")?.textContent || card.dataset.category || "Picture"}`;
     const download = document.getElementById("pictureDownload");
-    download.href = image?.currentSrc || image?.src || "#";
-    download.download = `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "echo-chamber-picture"}.jpg`;
+    const imageUrl = image?.currentSrc || image?.src || "";
+    download.href = imageUrl || "#";
+    const extension = imageUrl.match(/\.(png|webp|gif|jpe?g)(?:[?#]|$)/i)?.[1]?.toLowerCase() || "jpg";
+    download.download = `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "echo-chamber-picture"}.${extension === "jpeg" ? "jpg" : extension}`;
     download.hidden = !image;
     const key = pictureKey(card);
     pictureModal.dataset.pictureKey = key;
