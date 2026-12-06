@@ -13,6 +13,7 @@
   const notice = document.getElementById("notice");
   const sectionSelect = document.getElementById("sectionSelect");
   const inviteSectionSelect = document.getElementById("inviteSectionSelect");
+  const SAVED_PICTURES_KEY = "echoChamber.savedPictures.v1";
   let activeFilter = "All";
   let activeSectionId = "";
   let activeSectionName = "";
@@ -107,6 +108,50 @@
     for (let i = 0; i < seed.length; i += 1) hash = Math.imul(hash ^ seed.charCodeAt(i), 16777619);
     return `sample:${(hash >>> 0).toString(16)}:${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 80)}`;
   }
+
+  function getSavedPictureKeys() {
+    try {
+      const stored = JSON.parse(localStorage.getItem(SAVED_PICTURES_KEY) || "[]");
+      return new Set(Array.isArray(stored) ? stored.filter(key => typeof key === "string") : []);
+    } catch {
+      return new Set();
+    }
+  }
+
+  function syncSavedState(card) {
+    if (!card || card.dataset.isSectionCard === "true") return;
+    const button = card.querySelector(".save");
+    if (!button) return;
+    const saved = getSavedPictureKeys().has(pictureKey(card));
+    button.classList.toggle("saved", saved);
+    button.textContent = saved ? "♥" : "♡";
+    button.setAttribute("aria-pressed", String(saved));
+    button.setAttribute("aria-label", saved ? "Remove from saved" : "Save picture");
+  }
+
+  function toggleSavedPicture(card) {
+    if (!card) return;
+    const button = card.querySelector(".save");
+    if (!button) return;
+    const key = pictureKey(card);
+    const savedKeys = getSavedPictureKeys();
+    const shouldSave = !savedKeys.has(key);
+    if (shouldSave) savedKeys.add(key);
+    else savedKeys.delete(key);
+    try {
+      localStorage.setItem(SAVED_PICTURES_KEY, JSON.stringify([...savedKeys]));
+    } catch (error) {
+      console.error("Echo Chamber could not save this picture on this device.", error);
+      showNotice("This browser could not save the picture. Check its storage settings.");
+      return;
+    }
+    syncSavedState(card);
+    showNotice(shouldSave ? "Saved to your little collection" : "Removed from saved");
+    filterCards();
+  }
+
+  cards.forEach(syncSavedState);
+  window.echoSyncSavedState = syncSavedState;
 
   function renderComments(comments) {
     const list = document.getElementById("pictureComments");
@@ -328,6 +373,11 @@
     setFilter(link.dataset.filter, link.dataset.sectionName || link.textContent.trim());
   });
   grid.addEventListener("click", event => {
+    const saveButton = event.target.closest(".save");
+    if (saveButton) {
+      toggleSavedPicture(saveButton.closest(".card"));
+      return;
+    }
     const button = event.target.closest(".section-open");
     if (button) {
       const sectionCard = button.closest(".section-card");
@@ -355,14 +405,6 @@
     document.querySelector('[data-nav="For you"]').classList.add("active");
     setFilter("All");
   });
-
-  document.querySelectorAll(".save").forEach(button => button.addEventListener("click", () => {
-    button.classList.toggle("saved");
-    button.textContent = button.classList.contains("saved") ? "♥" : "♡";
-    button.setAttribute("aria-pressed", button.classList.contains("saved"));
-    showNotice(button.classList.contains("saved") ? "Saved to your little collection" : "Removed from saved");
-    if (savedOnly) filterCards();
-  }));
 
   document.querySelectorAll("[data-nav]").forEach(button => button.addEventListener("click", () => {
     document.querySelectorAll("[data-nav]").forEach(item => item.classList.toggle("active", item === button));
@@ -440,13 +482,9 @@
       card.innerHTML = `<div class="card-image"><img src="${URL.createObjectURL(file)}" alt=""><button class="save" aria-label="Save picture">♡</button></div><div class="card-meta"><h3 class="card-title"></h3><div class="card-foot"><span class="card-author"><i class="tiny-avatar">Y</i> you</span><span class="tag"></span></div></div>`;
       card.querySelector(".card-title").textContent = title;
       card.querySelector(".tag").textContent = sectionName || category;
-      card.querySelector(".save").addEventListener("click", event => {
-        event.currentTarget.classList.toggle("saved");
-        event.currentTarget.textContent = event.currentTarget.classList.contains("saved") ? "♥" : "♡";
-        filterCards();
-      });
       grid.prepend(card);
       cards.unshift(card);
+      syncSavedState(card);
       modal.classList.remove("open");
       filterCards();
       showNotice("Picture added to your board");

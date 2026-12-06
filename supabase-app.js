@@ -77,13 +77,7 @@
     }
     grid.prepend(card);
     window.echoCards.unshift(card);
-    card.querySelector(".save").addEventListener("click", event => {
-      const button = event.currentTarget;
-      button.classList.toggle("saved");
-      button.textContent = button.classList.contains("saved") ? "♥" : "♡";
-      toast("Saved on this device");
-      window.echoFilterCards();
-    });
+    window.echoSyncSavedState?.(card);
     window.echoFilterCards();
   }
 

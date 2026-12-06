@@ -18,4 +18,6 @@ Only signed-in creators can upload, like, or comment. Pictures, comments, like c
 
 The Invite a creator button copies a share link for the selected board or section. Send the copied link yourself; Echo Chamber does not email invitations or create private section memberships. Anyone with the link can view public content, and signed-in users can post to shared sections.
 
+The Saved tab remembers picture hearts in this browser, including after refresh. Saved pictures do not sync to other devices.
+
 See `privacy.html` and `terms.html` for the site's privacy information and community rules.
