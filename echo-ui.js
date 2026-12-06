@@ -125,7 +125,12 @@
       if (artwork) preview.append(artwork);
     }
     document.getElementById("pictureTitle").textContent = title;
-    document.getElementById("pictureByline").textContent = `${card.querySelector(".card-author")?.textContent.trim() || "Echo Chamber creator"} · ${card.querySelector(".tag")?.textContent || card.dataset.category || "Picture"}`;
+    const creatorName = card.querySelector(".card-author")?.textContent.trim() || "Echo Chamber creator";
+    document.getElementById("pictureByline").textContent = `${creatorName} · ${card.querySelector(".tag")?.textContent || card.dataset.category || "Picture"}`;
+    const creatorProfileButton = document.getElementById("pictureCreatorProfile");
+    creatorProfileButton.hidden = !card.dataset.profileUserId;
+    creatorProfileButton.dataset.userId = card.dataset.profileUserId || "";
+    creatorProfileButton.dataset.creatorName = creatorName;
     const download = document.getElementById("pictureDownload");
     const imageUrl = image?.currentSrc || image?.src || "";
     download.href = imageUrl || "#";
@@ -222,6 +227,11 @@
   });
 
   document.getElementById("closePicture").addEventListener("click", () => pictureModal.classList.remove("open"));
+  document.getElementById("pictureCreatorProfile").addEventListener("click", event => {
+    const button = event.currentTarget;
+    pictureModal.classList.remove("open");
+    window.echoOpenProfile?.(button.dataset.userId, button.dataset.creatorName);
+  });
   pictureModal.addEventListener("click", event => { if (event.target === pictureModal) pictureModal.classList.remove("open"); });
   document.getElementById("closeProfileEdit").addEventListener("click", () => profileEditModal.classList.remove("open"));
   document.getElementById("cancelProfileEdit").addEventListener("click", () => profileEditModal.classList.remove("open"));

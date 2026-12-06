@@ -51,18 +51,18 @@
     });
     card.dataset.category = category;
     card.dataset.title = title;
+    if (record.user_id) card.dataset.profileUserId = record.user_id;
     if (record.section_id) card.dataset.sectionId = record.section_id;
     if (sectionName) card.dataset.sectionName = sectionName;
     if (record.id) card.dataset.remoteId = record.id;
-    card.innerHTML = '<div class="card-image"><img loading="lazy" alt="' + safeText(title) + '" src="' + safeText(publicUrl) + '"><button class="save" aria-label="Save picture">♡</button></div><div class="card-meta"><h3 class="card-title">' + safeText(title) + '</h3><div class="card-foot"><span class="card-author"><i class="tiny-avatar">' + safeText((authorName || "C").slice(0, 1).toUpperCase()) + '</i> ' + safeText(authorName || "creator") + '</span><span class="tag">' + safeText(sectionName || category) + '</span></div></div>';
+    card.innerHTML = '<div class="card-image"><img loading="lazy" alt="' + safeText(title) + '" src="' + safeText(publicUrl) + '"><button class="save" aria-label="Save picture">♡</button></div><div class="card-meta"><h3 class="card-title">' + safeText(title) + '</h3><div class="card-foot"><button type="button" class="card-author profile-link"><i class="tiny-avatar">' + safeText((authorName || "C").slice(0, 1).toUpperCase()) + '</i> ' + safeText(authorName || "creator") + '</button><span class="tag">' + safeText(sectionName || category) + '</span></div></div>';
     const author = card.querySelector(".card-author");
     if (record.user_id) {
       author.dataset.profileUserId = record.user_id;
-      author.title = "View creator profile";
-      author.style.cursor = "pointer";
+      author.title = "View " + (authorName || "creator") + "'s profile";
       author.addEventListener("click", event => {
         event.stopPropagation();
-        window.echoOpenProfile?.(record.user_id);
+        window.echoOpenProfile?.(record.user_id, authorName);
       });
     }
     if (profile?.avatar_path) {
@@ -340,7 +340,7 @@
     return figure;
   }
 
-  async function openProfile(targetUserId) {
+  async function openProfile(targetUserId, fallbackName) {
     const isOwner = !targetUserId || targetUserId === signedInUser?.id;
     if (!targetUserId && !signedInUser) {
       toast("Sign in with Google to see your profile.");
@@ -355,15 +355,10 @@
     profileGallery.textContent = "Loading pictures…";
     try {
       const profile = await fetchProfile(userId);
-      if (!profile && !isOwner) {
-        profileGallery.textContent = "This creator has not set up a public profile yet.";
-        document.getElementById("profileCount").textContent = "0";
-        return;
-      }
-      const fallbackName = isOwner
+      const accountName = isOwner
         ? signedInUser.user_metadata?.full_name || signedInUser.user_metadata?.name || "Your profile"
-        : "Echo Chamber creator";
-      const displayName = profile?.display_name || fallbackName;
+        : fallbackName || "Echo Chamber creator";
+      const displayName = profile?.display_name || accountName;
       ownProfile = isOwner ? (profile || ownProfile) : ownProfile;
       document.getElementById("profileName").textContent = displayName;
       document.getElementById("profileEmail").textContent = isOwner ? (signedInUser.email || "Your private account") : "Public creator profile";
@@ -372,7 +367,7 @@
         ? "Your sign-in email is private. Your display name, profile picture, bio, interests, posts, and comments are public."
         : "This creator’s display name, profile picture, bio, interests, and shared pictures are public.";
       document.querySelector(".profile-modal h3").textContent = isOwner ? "Your pictures" : "Shared pictures";
-      bioDisplay.textContent = profile?.bio || (isOwner ? "Add a short bio to tell people what you collect." : "");
+      bioDisplay.textContent = profile?.bio || (isOwner ? "Add a short bio to tell people what you collect." : "This creator has not added a bio yet.");
       interestsDisplay.textContent = profile?.interests ? `Interests · ${profile.interests}` : "";
       window.echoEditProfileButton.style.display = isOwner ? "inline-flex" : "none";
       document.getElementById("profileSignOut").style.display = isOwner ? "inline-block" : "none";
