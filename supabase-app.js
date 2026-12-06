@@ -102,6 +102,7 @@
 
   function addSectionCard(section) {
     const { id, name, category } = section;
+    if (window.echoCards.some(card => card.dataset.isSectionCard === "true" && card.dataset.sectionId === id)) return;
     const tag = category === "Other" ? name : category;
     const card = document.createElement("article");
     card.className = "card section-card";
@@ -141,7 +142,7 @@
     }
     (sections || []).forEach(section => sectionsById.set(section.id, section));
     window.echoSetSections(sections || []);
-    for (const section of sections || []) addSectionLink(section);
+    for (const section of sections || []) addSectionCard(section);
     for (const image of images || []) {
       const { data } = client.storage.from("echo-images").getPublicUrl(image.object_path);
       const section = sectionsById.get(image.section_id);
