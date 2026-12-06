@@ -12,6 +12,7 @@
   const sideCollections = document.getElementById("sideCollections");
   const notice = document.getElementById("notice");
   const sectionSelect = document.getElementById("sectionSelect");
+  const inviteSectionSelect = document.getElementById("inviteSectionSelect");
   let activeFilter = "All";
   let activeSectionId = "";
   let activeSectionName = "";
@@ -68,6 +69,8 @@
     option.textContent = section.name;
     option.dataset.category = section.category || "Other";
     sectionSelect.append(option);
+    const inviteOption = option.cloneNode(true);
+    inviteSectionSelect.append(inviteOption);
   }
 
   function openSection(section) {
@@ -79,6 +82,20 @@
     document.querySelectorAll("[data-nav]").forEach(button => button.classList.remove("active"));
     filterCards();
     window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function applyInviteRoute(sections) {
+    const params = new URLSearchParams(window.location.search);
+    const sectionId = params.get("section");
+    const category = params.get("category");
+    if (sectionId) {
+      const section = (sections || []).find(item => item.id === sectionId);
+      if (section) openSection(section);
+      else showNotice("That section link may be out of date.");
+    } else if (category) {
+      const known = ["Manga", "History", "Nature", "Style"];
+      if (known.includes(category)) setFilter(category);
+    }
   }
 
   function pictureKey(card) {
@@ -258,9 +275,12 @@
     const title = document.getElementById("modalTitle");
     modal.classList.add("open");
     document.getElementById("nameInput").value = "";
-    document.getElementById("emailInput").value = "";
+    document.getElementById("inviteLinkInput").value = "";
+    document.getElementById("inviteLinkField").hidden = true;
+    document.getElementById("nameField").hidden = which === "invite";
+    document.getElementById("nameInput").required = which !== "invite";
     document.getElementById("imageInput").value = "";
-    document.getElementById("emailField").hidden = which !== "invite";
+    document.getElementById("inviteSectionField").hidden = which !== "invite";
     document.getElementById("imageField").hidden = which !== "image";
     document.getElementById("sectionField").hidden = which !== "image";
     document.getElementById("categoryField").hidden = which === "invite";
@@ -269,11 +289,12 @@
       ? "Give your corner of Echo Chamber a name. You can always add more to it later."
       : which === "image"
         ? "Choose a section for your picture, add a caption, and share it with the community."
-        : "Share a space with someone whose eye you love. They can add pictures and ideas with you.";
+        : "Choose a section and copy a link to share. Anyone with the link can view it; signed-in creators can add pictures.";
     document.getElementById("nameLabel").textContent = which === "section" ? "Section name" : which === "image" ? "Caption" : "Your name for this invitation";
     document.getElementById("nameInput").placeholder = which === "section" ? "e.g. Rainy day manga" : which === "image" ? "e.g. The sky looked painted" : "e.g. Old film club";
-    document.getElementById("submitModal").textContent = which === "section" ? "Create section" : which === "image" ? "Add picture" : "Send invite";
+    document.getElementById("submitModal").textContent = which === "section" ? "Create section" : which === "image" ? "Add picture" : "Copy invite link";
     sectionSelect.value = activeSectionId || (activeSectionName ? `category:${activeFilter}` : "");
+    inviteSectionSelect.value = activeSectionId || (activeSectionName ? `category:${activeFilter}` : "");
     if (activeSectionId) {
       const option = sectionSelect.selectedOptions[0];
       if (option?.dataset.category && option.dataset.category !== "Other") {
@@ -289,6 +310,7 @@
   window.echoOpenSection = openSection;
   window.echoAddSectionOption = addSectionOption;
   window.echoSetSections = sections => (sections || []).forEach(addSectionOption);
+  window.echoApplyInviteRoute = applyInviteRoute;
   window.echoActiveSectionId = () => activeSectionId;
   window.echoShowNotice = showNotice;
   window.openEchoModal = openModal;
@@ -375,8 +397,30 @@
     }
   });
 
-  document.getElementById("modalForm").addEventListener("submit", event => {
+  document.getElementById("modalForm").addEventListener("submit", async event => {
     event.preventDefault();
+    if (document.getElementById("modalTitle").textContent === "Invite a creator") {
+      const inviteUrl = new URL(window.location.href);
+      inviteUrl.search = "";
+      inviteUrl.hash = "";
+      const chosen = inviteSectionSelect.value;
+      if (chosen.startsWith("category:")) inviteUrl.searchParams.set("category", chosen.slice(9));
+      else if (chosen) inviteUrl.searchParams.set("section", chosen);
+      const linkField = document.getElementById("inviteLinkField");
+      const linkInput = document.getElementById("inviteLinkInput");
+      linkInput.value = inviteUrl.toString();
+      linkField.hidden = false;
+      try {
+        await navigator.clipboard.writeText(linkInput.value);
+        showNotice("Invite link copied. Send it to your creator.");
+        document.getElementById("modalBackdrop").classList.remove("open");
+      } catch {
+        linkInput.focus();
+        linkInput.select();
+        showNotice("Your link is ready. Copy it from the box.");
+      }
+      return;
+    }
     const name = document.getElementById("nameInput").value.trim();
     if (document.getElementById("modalTitle").textContent === "Add a picture") {
       const file = document.getElementById("imageInput").files[0];

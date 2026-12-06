@@ -16,4 +16,6 @@ The website uses Supabase for Google sign-in, picture and section uploads, likes
 
 Only signed-in creators can upload, like, or comment. Pictures, comments, like counts, section names, and creator display names, profile pictures, bios, and interests are public. Email addresses and exact ages are not shown on public profiles. Do not add private or identifying details to bios, comments, or pictures.
 
+The Invite a creator button copies a share link for the selected board or section. Send the copied link yourself; Echo Chamber does not email invitations or create private section memberships. Anyone with the link can view public content, and signed-in users can post to shared sections.
+
 See `privacy.html` and `terms.html` for the site's privacy information and community rules.

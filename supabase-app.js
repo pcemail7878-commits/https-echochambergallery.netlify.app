@@ -150,6 +150,7 @@
         ? signedInUser.user_metadata?.full_name || signedInUser.user_metadata?.name || "you"
         : "community member"), section?.name, profile);
     }
+    window.echoApplyInviteRoute?.(sections || []);
   }
 
   async function loadPictureState(pictureKey) {
