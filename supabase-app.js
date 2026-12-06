@@ -7,7 +7,10 @@
   const grid = document.getElementById("grid");
   const profileBackdrop = document.getElementById("profileBackdrop");
   const profileGallery = document.getElementById("profileGallery");
+  const profileEditBackdrop = document.getElementById("profileEditBackdrop");
+  const profileEditForm = document.getElementById("profileEditForm");
   const sectionsById = new Map();
+  const profilesByUserId = new Map();
   const configReady = Boolean(config.url && config.publishableKey && window.supabase?.createClient);
 
   function toast(message) {
@@ -24,6 +27,7 @@
 
   const client = window.supabase.createClient(config.url, config.publishableKey);
   let signedInUser = null;
+  let ownProfile = null;
 
   function safeText(value) {
     return String(value || "").replace(/[&<>"']/g, character => ({
@@ -31,18 +35,46 @@
     })[character]);
   }
 
-  function addImageCard(record, publicUrl, authorName, sectionName) {
+  function addImageCard(record, publicUrl, authorName, sectionName, profile) {
     if (record.id && document.querySelector('[data-remote-id="' + CSS.escape(record.id) + '"]')) return;
     const title = record.title || "A picture you saved";
     const category = record.category || "Places";
     const card = document.createElement("article");
     card.className = "card";
+    card.tabIndex = 0;
+    card.setAttribute("aria-label", "Open picture: " + title);
+    card.addEventListener("keydown", event => {
+      if ((event.key === "Enter" || event.key === " ") && event.target === card) {
+        event.preventDefault();
+        window.echoOpenPicture?.(card);
+      }
+    });
     card.dataset.category = category;
     card.dataset.title = title;
     if (record.section_id) card.dataset.sectionId = record.section_id;
     if (sectionName) card.dataset.sectionName = sectionName;
     if (record.id) card.dataset.remoteId = record.id;
     card.innerHTML = '<div class="card-image"><img loading="lazy" alt="' + safeText(title) + '" src="' + safeText(publicUrl) + '"><button class="save" aria-label="Save picture">♡</button></div><div class="card-meta"><h3 class="card-title">' + safeText(title) + '</h3><div class="card-foot"><span class="card-author"><i class="tiny-avatar">' + safeText((authorName || "C").slice(0, 1).toUpperCase()) + '</i> ' + safeText(authorName || "creator") + '</span><span class="tag">' + safeText(sectionName || category) + '</span></div></div>';
+    const author = card.querySelector(".card-author");
+    if (record.user_id) {
+      author.dataset.profileUserId = record.user_id;
+      author.title = "View creator profile";
+      author.style.cursor = "pointer";
+      author.addEventListener("click", event => {
+        event.stopPropagation();
+        window.echoOpenProfile?.(record.user_id);
+      });
+    }
+    if (profile?.avatar_path) {
+      const { data: avatar } = client.storage.from("echo-avatars").getPublicUrl(profile.avatar_path);
+      const icon = card.querySelector(".tiny-avatar");
+      icon.replaceChildren();
+      const photo = document.createElement("img");
+      photo.src = avatar.publicUrl;
+      photo.alt = "";
+      photo.style.cssText = "width:100%;height:100%;border-radius:50%;object-fit:cover";
+      icon.append(photo);
+    }
     grid.prepend(card);
     window.echoCards.unshift(card);
     card.querySelector(".save").addEventListener("click", event => {
@@ -100,17 +132,178 @@
       return;
     }
     sectionsById.clear();
+    profilesByUserId.clear();
+    const ids = [...new Set((images || []).map(image => image.user_id).filter(Boolean))];
+    if (ids.length) {
+      const { data: profiles, error: profileError } = await client.from("echo_profiles")
+        .select("user_id,display_name,bio,interests,avatar_path").in("user_id", ids);
+      if (!profileError) (profiles || []).forEach(profile => profilesByUserId.set(profile.user_id, profile));
+    }
     (sections || []).forEach(section => sectionsById.set(section.id, section));
     window.echoSetSections(sections || []);
     for (const section of sections || []) addSectionLink(section);
     for (const image of images || []) {
       const { data } = client.storage.from("echo-images").getPublicUrl(image.object_path);
       const section = sectionsById.get(image.section_id);
-      addImageCard(image, data.publicUrl, image.user_id === signedInUser?.id
+      const profile = profilesByUserId.get(image.user_id);
+      addImageCard(image, data.publicUrl, profile?.display_name || (image.user_id === signedInUser?.id
         ? signedInUser.user_metadata?.full_name || signedInUser.user_metadata?.name || "you"
-        : "community member", section?.name);
+        : "community member"), section?.name, profile);
     }
   }
+
+  async function loadPictureState(pictureKey) {
+    const userId = signedInUser?.id;
+    const [likes, comments, mine] = await Promise.all([
+      client.from("echo_picture_likes").select("user_id", { count: "exact" }).eq("picture_key", pictureKey).limit(1),
+      client.from("echo_picture_comments").select("id,creator_name,body,created_at").eq("picture_key", pictureKey).order("created_at", { ascending: true }).limit(100),
+      userId ? client.from("echo_picture_likes").select("user_id").eq("picture_key", pictureKey).eq("user_id", userId).maybeSingle() : Promise.resolve({ data: null, error: null })
+    ]);
+    const error = likes.error || comments.error || mine.error;
+    if (error) throw error;
+    return { likes: likes.count || 0, liked: Boolean(mine.data), comments: comments.data || [] };
+  }
+
+  window.echoPictureApi = {
+    getUser: () => signedInUser,
+    load: loadPictureState,
+    async toggleLike(pictureKey) {
+      if (!signedInUser) throw new Error("Sign in required");
+      const { data: existing, error: readError } = await client.from("echo_picture_likes")
+        .select("user_id").eq("picture_key", pictureKey).eq("user_id", signedInUser.id).maybeSingle();
+      if (readError) throw readError;
+      const result = existing
+        ? await client.from("echo_picture_likes").delete().eq("picture_key", pictureKey).eq("user_id", signedInUser.id)
+        : await client.from("echo_picture_likes").insert({ picture_key: pictureKey, user_id: signedInUser.id });
+      if (result.error) throw result.error;
+      return loadPictureState(pictureKey);
+    },
+    async addComment(pictureKey, body) {
+      if (!signedInUser) throw new Error("Sign in required");
+      const profile = ownProfile || {};
+      const creatorName = profile.display_name || signedInUser.user_metadata?.full_name || signedInUser.user_metadata?.name || "Echo Chamber creator";
+      const { error } = await client.from("echo_picture_comments").insert({
+        picture_key: pictureKey,
+        user_id: signedInUser.id,
+        creator_name: creatorName.slice(0, 40),
+        body: body.trim().slice(0, 500)
+      });
+      if (error) throw error;
+      const { data, error: loadError } = await client.from("echo_picture_comments")
+        .select("id,creator_name,body,created_at").eq("picture_key", pictureKey).order("created_at", { ascending: true }).limit(100);
+      if (loadError) throw loadError;
+      return data || [];
+    }
+  };
+
+  async function fetchProfile(userId) {
+    const { data, error } = await client.from("echo_profiles")
+      .select("user_id,display_name,bio,interests,avatar_path,updated_at").eq("user_id", userId).maybeSingle();
+    if (error) throw error;
+    return data;
+  }
+
+  function showProfilePhoto(profile) {
+    const avatar = document.getElementById("profileAvatar");
+    avatar.replaceChildren();
+    if (profile?.avatar_path) {
+      const { data } = client.storage.from("echo-avatars").getPublicUrl(profile.avatar_path);
+      const photo = document.createElement("img");
+      photo.className = "profile-photo";
+      photo.src = data.publicUrl;
+      photo.alt = "Profile picture";
+      avatar.append(photo);
+    } else {
+      avatar.textContent = (profile?.display_name || "C").slice(0, 1).toUpperCase();
+    }
+  }
+
+  const bioDisplay = document.querySelector(".profile-bio");
+  const interestsDisplay = document.querySelector(".profile-interests");
+
+  window.echoProfileEditor = {
+    async open() {
+      try {
+        ownProfile = await fetchProfile(signedInUser.id) || {
+          user_id: signedInUser.id,
+          display_name: signedInUser.user_metadata?.full_name || signedInUser.user_metadata?.name || "Creator",
+          bio: "",
+          interests: "",
+          avatar_path: null
+        };
+        document.getElementById("profileNameInput").value = ownProfile.display_name || "";
+        document.getElementById("profileBioInput").value = ownProfile.bio || "";
+        document.getElementById("profileInterestsInput").value = ownProfile.interests || "";
+        document.getElementById("profilePhotoInput").value = "";
+      } catch (error) {
+        console.error("Echo Chamber profile could not load.", error);
+        toast("Profile editing needs the picture interactions SQL migration first.");
+      }
+    }
+  };
+
+  profileEditForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (!signedInUser) return toast("Sign in to edit your profile.");
+    const saveButton = profileEditForm.querySelector("button[type=submit]");
+    const file = document.getElementById("profilePhotoInput").files[0];
+    const displayName = document.getElementById("profileNameInput").value.trim();
+    const bio = document.getElementById("profileBioInput").value.trim();
+    const interests = document.getElementById("profileInterestsInput").value.trim();
+    if (!displayName) return toast("Choose a display name for your profile.");
+    if (file && (! ["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 2 * 1024 * 1024)) {
+      return toast("Choose a JPG, PNG, or WebP image under 2 MB.");
+    }
+    saveButton.disabled = true;
+    saveButton.textContent = "Saving…";
+    try {
+      let avatarPath = ownProfile?.avatar_path || null;
+      if (file) {
+        const extension = file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg";
+        avatarPath = `${signedInUser.id}/${crypto.randomUUID()}.${extension}`;
+        const { error: uploadError } = await client.storage.from("echo-avatars").upload(avatarPath, file, {
+          cacheControl: "3600", contentType: file.type, upsert: false
+        });
+        if (uploadError) throw uploadError;
+      }
+      const profile = { user_id: signedInUser.id, display_name: displayName, bio, interests, avatar_path: avatarPath, updated_at: new Date().toISOString() };
+      const { error } = await client.from("echo_profiles").upsert(profile, { onConflict: "user_id" });
+      if (error) {
+        if (file && avatarPath) await client.storage.from("echo-avatars").remove([avatarPath]);
+        throw error;
+      }
+      ownProfile = profile;
+      profilesByUserId.set(signedInUser.id, profile);
+      updateAuthButton(signedInUser);
+      document.getElementById("profileName").textContent = displayName;
+      document.getElementById("profileEmail").textContent = signedInUser.email || "Signed in with Google";
+      document.getElementById("profileAvatar").textContent = displayName.slice(0, 1).toUpperCase();
+      showProfilePhoto(profile);
+      bioDisplay.textContent = bio || "Add a short bio to tell people what you collect.";
+      interestsDisplay.textContent = interests ? `Interests · ${interests}` : "";
+      document.querySelectorAll(".card-author[data-profile-user-id='" + CSS.escape(signedInUser.id) + "']").forEach(author => {
+        const icon = author.querySelector(".tiny-avatar");
+        author.lastChild.textContent = " " + displayName;
+        if (profile.avatar_path && icon) {
+          const { data: avatar } = client.storage.from("echo-avatars").getPublicUrl(profile.avatar_path);
+          icon.replaceChildren();
+          const photo = document.createElement("img");
+          photo.src = avatar.publicUrl;
+          photo.alt = "";
+          photo.style.cssText = "width:100%;height:100%;border-radius:50%;object-fit:cover";
+          icon.append(photo);
+        }
+      });
+      profileEditBackdrop.classList.remove("open");
+      toast("Your profile was saved");
+    } catch (error) {
+      console.error("Echo Chamber profile save failed.", error);
+      toast("Your profile could not be saved. Check the Supabase migration and avatar storage.");
+    } finally {
+      saveButton.disabled = false;
+      saveButton.textContent = "Save profile";
+    }
+  });
 
   function updateAuthButton(user) {
     signedInUser = user;
@@ -118,7 +311,15 @@
     authButton.title = user ? "Signed in as " + (user.user_metadata?.full_name || user.email || "creator") : "Create an account or sign in with Google";
     const avatar = document.querySelector(".avatar");
     if (avatar) {
-      avatar.textContent = user ? (user.user_metadata?.full_name || user.email || "C").slice(0, 1).toUpperCase() : "Y";
+      avatar.replaceChildren(document.createTextNode(user ? (user.user_metadata?.full_name || user.email || "C").slice(0, 1).toUpperCase() : "Y"));
+      if (user && ownProfile?.avatar_path) {
+        const { data } = client.storage.from("echo-avatars").getPublicUrl(ownProfile.avatar_path);
+        const photo = document.createElement("img");
+        photo.src = data.publicUrl;
+        photo.alt = "";
+        photo.style.cssText = "width:100%;height:100%;border-radius:50%;object-fit:cover";
+        avatar.replaceChildren(photo);
+      }
       avatar.title = user ? (user.user_metadata?.full_name || user.email || "Signed in") : "Your profile";
       avatar.setAttribute("aria-label", user ? "Open your profile" : "Sign in to see your profile");
     }
@@ -139,28 +340,56 @@
     return figure;
   }
 
-  async function openProfile() {
-    if (!signedInUser) {
+  async function openProfile(targetUserId) {
+    const isOwner = !targetUserId || targetUserId === signedInUser?.id;
+    if (!targetUserId && !signedInUser) {
       toast("Sign in with Google to see your profile.");
       return;
     }
-    const user = signedInUser;
-    const fullName = user.user_metadata?.full_name || user.user_metadata?.name || "Your profile";
-    document.getElementById("profileName").textContent = fullName;
-    document.getElementById("profileEmail").textContent = user.email || "Signed in with Google";
-    document.getElementById("profileAvatar").textContent = fullName.slice(0, 1).toUpperCase();
+    const userId = targetUserId || signedInUser.id;
+    profileBackdrop.classList.add("open");
+    document.getElementById("profileName").textContent = "Creator profile";
+    document.getElementById("profileEmail").textContent = isOwner ? (signedInUser.email || "Your private account") : "Public creator profile";
     document.getElementById("profileCount").textContent = "…";
     profileGallery.replaceChildren();
-    profileGallery.textContent = "Loading your pictures…";
-    profileBackdrop.classList.add("open");
+    profileGallery.textContent = "Loading pictures…";
+    try {
+      const profile = await fetchProfile(userId);
+      if (!profile && !isOwner) {
+        profileGallery.textContent = "This creator has not set up a public profile yet.";
+        document.getElementById("profileCount").textContent = "0";
+        return;
+      }
+      const fallbackName = isOwner
+        ? signedInUser.user_metadata?.full_name || signedInUser.user_metadata?.name || "Your profile"
+        : "Echo Chamber creator";
+      const displayName = profile?.display_name || fallbackName;
+      ownProfile = isOwner ? (profile || ownProfile) : ownProfile;
+      document.getElementById("profileName").textContent = displayName;
+      document.getElementById("profileEmail").textContent = isOwner ? (signedInUser.email || "Your private account") : "Public creator profile";
+      showProfilePhoto(profile || { display_name: displayName });
+      document.querySelector(".profile-note").textContent = isOwner
+        ? "Your sign-in email is private. Your display name, profile picture, bio, interests, posts, and comments are public."
+        : "This creator’s display name, profile picture, bio, interests, and shared pictures are public.";
+      document.querySelector(".profile-modal h3").textContent = isOwner ? "Your pictures" : "Shared pictures";
+      bioDisplay.textContent = profile?.bio || (isOwner ? "Add a short bio to tell people what you collect." : "");
+      interestsDisplay.textContent = profile?.interests ? `Interests · ${profile.interests}` : "";
+      window.echoEditProfileButton.style.display = isOwner ? "inline-flex" : "none";
+      document.getElementById("profileSignOut").style.display = isOwner ? "inline-block" : "none";
+    } catch (error) {
+      console.error("Echo Chamber creator profile could not load.", error);
+      profileGallery.textContent = "Profile details could not load. Run the picture interactions SQL migration in Supabase.";
+      document.getElementById("profileCount").textContent = "0";
+      return;
+    }
 
     const { data, error, count } = await client.from("echo_images")
       .select("id,title,section_id,object_path,created_at", { count: "exact" })
-      .eq("user_id", user.id)
+      .eq("user_id", userId)
       .order("created_at", { ascending: false })
       .limit(60);
     if (error) {
-      profileGallery.textContent = "Your pictures could not load right now.";
+      profileGallery.textContent = "Pictures could not load right now.";
       document.getElementById("profileCount").textContent = "0";
       console.error("Echo Chamber profile pictures could not load.", error);
       return;
@@ -169,7 +398,7 @@
     document.getElementById("profileCount").textContent = String(count ?? pictures.length);
     profileGallery.replaceChildren();
     if (!pictures.length) {
-      profileGallery.textContent = "You have not added any pictures yet. Open a section and add your first one.";
+      profileGallery.textContent = isOwner ? "You have not added any pictures yet. Open a section and add your first one." : "No pictures shared yet.";
       return;
     }
     pictures.forEach(record => profileGallery.append(profileImage(record)));
@@ -298,7 +527,7 @@
       return;
     }
     const { data: publicFile } = client.storage.from("echo-images").getPublicUrl(objectPath);
-    addImageCard(row, publicFile.publicUrl, signedInUser.user_metadata?.full_name || signedInUser.user_metadata?.name || "you", uploadSection?.name);
+    addImageCard(row, publicFile.publicUrl, ownProfile?.display_name || signedInUser.user_metadata?.full_name || signedInUser.user_metadata?.name || "you", uploadSection?.name, ownProfile);
     if (uploadSection) window.echoOpenSection(uploadSection);
     submitButton.disabled = false;
     submitButton.textContent = "Add picture";

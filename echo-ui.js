@@ -5,6 +5,8 @@
   const cards = [...document.querySelectorAll(".card")];
   const modal = document.getElementById("modalBackdrop");
   const profileModal = document.getElementById("profileBackdrop");
+  const pictureModal = document.getElementById("pictureBackdrop");
+  const profileEditModal = document.getElementById("profileEditBackdrop");
   const boardTitle = document.getElementById("boardTitle");
   const addPictureButton = document.getElementById("addPictureButton");
   const sideCollections = document.getElementById("sideCollections");
@@ -79,6 +81,167 @@
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  function pictureKey(card) {
+    if (card.dataset.remoteId) return `post:${card.dataset.remoteId}`;
+    const title = card.dataset.title || "picture";
+    const image = card.querySelector(".card-image img")?.getAttribute("src") || card.querySelector(".placeholder-art")?.textContent || "art";
+    const seed = `${title}|${image}`;
+    let hash = 2166136261;
+    for (let i = 0; i < seed.length; i += 1) hash = Math.imul(hash ^ seed.charCodeAt(i), 16777619);
+    return `sample:${(hash >>> 0).toString(16)}:${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 80)}`;
+  }
+
+  function renderComments(comments) {
+    const list = document.getElementById("pictureComments");
+    list.replaceChildren();
+    if (!comments?.length) {
+      list.textContent = "No comments yet. You can be the first.";
+      return;
+    }
+    comments.forEach(comment => {
+      const item = document.createElement("article");
+      item.className = "picture-comment";
+      const author = document.createElement("strong");
+      author.textContent = comment.creator_name || "Creator";
+      const body = document.createElement("p");
+      body.textContent = comment.body;
+      item.append(author, body);
+      list.append(item);
+    });
+  }
+
+  async function openPicture(card) {
+    const title = card.dataset.title || card.querySelector(".card-title")?.textContent || "A picture you saved";
+    const image = card.querySelector(".card-image img");
+    const preview = document.getElementById("picturePreview");
+    preview.replaceChildren();
+    if (image) {
+      const largeImage = document.createElement("img");
+      largeImage.src = image.currentSrc || image.src;
+      largeImage.alt = image.alt || title;
+      preview.append(largeImage);
+    } else {
+      const artwork = card.querySelector(".placeholder-art")?.cloneNode(true);
+      if (artwork) preview.append(artwork);
+    }
+    document.getElementById("pictureTitle").textContent = title;
+    document.getElementById("pictureByline").textContent = `${card.querySelector(".card-author")?.textContent.trim() || "Echo Chamber creator"} · ${card.querySelector(".tag")?.textContent || card.dataset.category || "Picture"}`;
+    const download = document.getElementById("pictureDownload");
+    download.href = image?.currentSrc || image?.src || "#";
+    download.download = `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "echo-chamber-picture"}.jpg`;
+    download.hidden = !image;
+    const key = pictureKey(card);
+    pictureModal.dataset.pictureKey = key;
+    document.getElementById("pictureLikeCount").textContent = "…";
+    document.getElementById("pictureLike").setAttribute("aria-pressed", "false");
+    document.getElementById("pictureLike").disabled = !window.echoPictureApi?.getUser();
+    document.getElementById("pictureCommentInput").disabled = !window.echoPictureApi?.getUser();
+    document.querySelector("#pictureCommentForm button[type=submit]").disabled = !window.echoPictureApi?.getUser();
+    document.getElementById("commentHint").textContent = window.echoPictureApi?.getUser() ? "Comments are public. Keep personal details private." : "Sign in to add a comment.";
+    document.getElementById("pictureCommentInput").value = "";
+    document.getElementById("pictureComments").textContent = "Loading comments…";
+    pictureModal.classList.add("open");
+    if (!window.echoPictureApi) {
+      document.getElementById("pictureLikeCount").textContent = "0";
+      document.getElementById("pictureComments").textContent = "Picture interactions need the Supabase database update.";
+      return;
+    }
+    try {
+      const state = await window.echoPictureApi.load(key);
+      if (pictureModal.dataset.pictureKey !== key) return;
+      const likeButton = document.getElementById("pictureLike");
+      likeButton.setAttribute("aria-pressed", String(state.liked));
+      likeButton.innerHTML = `${state.liked ? "♥ Liked" : "♡ Like"} <span id="pictureLikeCount">${state.likes}</span>`;
+      renderComments(state.comments);
+    } catch (error) {
+      document.getElementById("pictureLikeCount").textContent = "0";
+      document.getElementById("pictureComments").textContent = "Could not load comments. Run the picture interactions SQL migration in Supabase, then refresh.";
+      console.error("Echo Chamber picture interactions could not load.", error);
+    }
+  }
+
+  window.echoOpenPicture = openPicture;
+
+  document.getElementById("pictureLike").addEventListener("click", async () => {
+    const api = window.echoPictureApi;
+    if (!api?.getUser()) return showNotice("Sign in with Google to like pictures.");
+    const button = document.getElementById("pictureLike");
+    button.disabled = true;
+    try {
+      const state = await api.toggleLike(pictureModal.dataset.pictureKey);
+      button.setAttribute("aria-pressed", String(state.liked));
+      button.innerHTML = `${state.liked ? "♥ Liked" : "♡ Like"} <span id="pictureLikeCount">${state.likes}</span>`;
+    } catch (error) {
+      showNotice("Your like could not be saved. Check the Supabase migration.");
+      console.error("Echo Chamber picture like failed.", error);
+    } finally { button.disabled = false; }
+  });
+
+  document.getElementById("pictureCommentForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const api = window.echoPictureApi;
+    const input = document.getElementById("pictureCommentInput");
+    const body = input.value.trim();
+    if (!api?.getUser()) return showNotice("Sign in with Google before commenting.");
+    if (!body) return;
+    const submit = event.currentTarget.querySelector("button[type=submit]");
+    submit.disabled = true;
+    try {
+      const comments = await api.addComment(pictureModal.dataset.pictureKey, body);
+      input.value = "";
+      renderComments(comments);
+      showNotice("Comment added");
+    } catch (error) {
+      showNotice("Your comment could not be saved. Check the Supabase migration.");
+      console.error("Echo Chamber comment save failed.", error);
+    } finally { submit.disabled = !api.getUser(); }
+  });
+
+  document.getElementById("pictureDownload").addEventListener("click", async event => {
+    const link = event.currentTarget;
+    if (!link.href || link.getAttribute("href") === "#") return event.preventDefault();
+    event.preventDefault();
+    try {
+      const response = await fetch(link.href, { mode: "cors" });
+      if (!response.ok) throw new Error("Image download was rejected");
+      const blobUrl = URL.createObjectURL(await response.blob());
+      const temporary = document.createElement("a");
+      temporary.href = blobUrl;
+      temporary.download = link.download;
+      document.body.append(temporary);
+      temporary.click();
+      temporary.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+    } catch (_) {
+      const newTab = window.open(link.href, "_blank", "noopener");
+      if (!newTab) showNotice("Your browser blocked the image tab. Open the picture and save it from there.");
+      else showNotice("Image opened in a new tab. Use your browser’s save image option.");
+    }
+  });
+
+  document.getElementById("closePicture").addEventListener("click", () => pictureModal.classList.remove("open"));
+  pictureModal.addEventListener("click", event => { if (event.target === pictureModal) pictureModal.classList.remove("open"); });
+  document.getElementById("closeProfileEdit").addEventListener("click", () => profileEditModal.classList.remove("open"));
+  document.getElementById("cancelProfileEdit").addEventListener("click", () => profileEditModal.classList.remove("open"));
+  profileEditModal.addEventListener("click", event => { if (event.target === profileEditModal) profileEditModal.classList.remove("open"); });
+  const editProfileButton = document.createElement("button");
+  editProfileButton.type = "button";
+  editProfileButton.className = "primary";
+  editProfileButton.textContent = "Edit profile";
+  editProfileButton.style.marginTop = "14px";
+  const profileBio = document.createElement("p");
+  profileBio.className = "profile-bio";
+  profileBio.textContent = "";
+  const profileInterests = document.createElement("p");
+  profileInterests.className = "profile-bio profile-interests";
+  document.querySelector(".profile-header").after(profileBio, profileInterests, editProfileButton);
+  window.echoEditProfileButton = editProfileButton;
+  editProfileButton.addEventListener("click", () => {
+    if (!window.echoProfileEditor) return showNotice("Profile editing is not connected yet.");
+    window.echoProfileEditor.open();
+    profileEditModal.classList.add("open");
+  });
+
   function openModal(which) {
     const title = document.getElementById("modalTitle");
     modal.classList.add("open");
@@ -132,10 +295,24 @@
   });
   grid.addEventListener("click", event => {
     const button = event.target.closest(".section-open");
-    if (!button) return;
-    const card = button.closest(".section-card");
-    if (!card) return;
-    openSection({ id: card.dataset.sectionId || "", name: card.dataset.title, category: card.dataset.category });
+    if (button) {
+      const sectionCard = button.closest(".section-card");
+      if (sectionCard) openSection({ id: sectionCard.dataset.sectionId || "", name: sectionCard.dataset.title, category: sectionCard.dataset.category });
+      return;
+    }
+    if (event.target.closest("button,a") || event.target.closest(".section-card")) return;
+    const card = event.target.closest(".card");
+    if (card) openPicture(card);
+  });
+
+  grid.querySelectorAll(".card:not(.section-card)").forEach(card => {
+    card.tabIndex = 0;
+    card.addEventListener("keydown", event => {
+      if ((event.key === "Enter" || event.key === " ") && event.target === card) {
+        event.preventDefault();
+        openPicture(card);
+      }
+    });
   });
 
   document.getElementById("clearFilters").addEventListener("click", () => {
@@ -181,6 +358,8 @@
     if (event.key === "Escape") {
       modal.classList.remove("open");
       profileModal.classList.remove("open");
+      pictureModal.classList.remove("open");
+      profileEditModal.classList.remove("open");
     }
   });
 
